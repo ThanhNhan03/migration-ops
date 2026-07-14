@@ -1,2 +1,10 @@
-streamlit>=1.32
+fastapi>=0.110
+uvicorn>=0.29
+
+# Optional - only needed for the provider(s) you actually configure.
+# The Conversion Agent falls back to a deterministic template if a
+# provider's key/package is missing, so none of these are required to
+# run the app.
 anthropic>=0.34
+openai>=1.30
+google-generativeai>=0.7

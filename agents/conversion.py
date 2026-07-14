@@ -7,15 +7,16 @@ For every VB form mapped to a COBOL program, generate:
   - a file-based COBOL interop wrapper stub
   - a behavioral difference report (markdown)
 
-Uses Claude when ANTHROPIC_API_KEY is configured; otherwise falls back to a
-deterministic template generator so the pipeline always produces real,
-runnable output instead of failing the demo.
+Provider-agnostic: pass provider="anthropic"|"openai"|"gemini"|"ollama" (see
+agents/llm_providers.py). Falls back to a deterministic template generator
+when no key/model is configured or the call fails, so the pipeline always
+produces real, runnable output instead of failing the demo.
 """
-import os
 import re
 
+from agents import llm_providers
+
 SECTION_MARKERS = ["CONTROLLER", "VIEW", "VIEWMODEL", "INTEROP", "DIFF"]
-MODEL_NAME = os.environ.get("CONVERSION_MODEL", "claude-sonnet-5")
 
 
 def _dotnet_prop_type(field):
@@ -139,25 +140,8 @@ def _parse_sections(text):
     return sections
 
 
-def _call_llm(prompt):
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
-    if not api_key:
-        return None, "no ANTHROPIC_API_KEY set"
-    try:
-        import anthropic
-    except ImportError:
-        return None, "anthropic package not installed"
-    try:
-        client = anthropic.Anthropic(api_key=api_key)
-        resp = client.messages.create(
-            model=MODEL_NAME,
-            max_tokens=4000,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        text = "".join(b.text for b in resp.content if getattr(b, "type", None) == "text")
-        return text, None
-    except Exception as exc:  # noqa: BLE001 - surfaced to the dashboard, not swallowed
-        return None, str(exc)
+def _call_llm(prompt, provider, model):
+    return llm_providers.generate(prompt, provider=provider, model=model)
 
 
 def _template_fallback(ctx):
@@ -307,7 +291,7 @@ def _to_pascal(cobol_name):
     return "".join(part.capitalize() for part in cobol_name.split("-"))
 
 
-def run_conversion(discovery, feedback=None):
+def run_conversion(discovery, feedback=None, provider="anthropic", model=None):
     modules = []
     cobol_programs = discovery["cobol_programs"]
     copybooks = discovery["copybooks"]
@@ -321,7 +305,7 @@ def run_conversion(discovery, feedback=None):
         if feedback:
             prompt += "\n\nHuman reviewer feedback from a previous attempt - address this:\n%s\n" % feedback
 
-        raw, error = _call_llm(prompt)
+        raw, error = _call_llm(prompt, provider, model)
         sections = _parse_sections(raw) if raw else None
         if sections:
             method = "llm"
@@ -333,6 +317,8 @@ def run_conversion(discovery, feedback=None):
             {
                 "form_name": form["form_name"],
                 "cobol_program": ctx["program"]["program_id"] if ctx["program"] else None,
+                "provider": provider,
+                "model": model or llm_providers.PROVIDERS.get(provider, {}).get("default_model"),
                 "generation_method": method,
                 "generation_error": error if method == "template_fallback" else None,
                 "controller_cs": sections["CONTROLLER"],
